@@ -1,0 +1,55 @@
+﻿@page "/meeting/{LinkId:guid}"
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager NavigationManager
+@inject IMeetingLinkService LinkService
+
+@if (IsLoading)
+{
+    <p>Načítám...</p>
+}
+else if (Link == null)
+{
+    <p class="text-red-600">Neplatný odkaz na schůzku.</p>
+}
+else
+{
+    <CalendarView IsOwner="@IsOwner"
+                  Link="@Link"
+                  LinkId="@LinkId"
+                  OwnerId="@Link.OwnerId"
+                  OwnerDisplayName="@OwnerDisplayName"
+                  IsLoggedIn="@IsLoggedIn" />
+}
+
+@code {
+    [Parameter] public Guid LinkId { get; set; }
+
+    private MeetingLink? Link;
+    private bool IsOwner = false;
+    private string OwnerDisplayName => Link?.OwnerName ?? "";
+    private bool IsLoading = true;
+    private bool IsLoggedIn;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Link = await LinkService.GetLinkAsync(LinkId);
+        if (Link == null) 
+        {
+            IsLoading = false;
+            NavigationManager.NavigateTo("/"); 
+            return; 
+        }
+
+        var auth = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = auth.User;
+        IsLoggedIn = user.Identity?.IsAuthenticated ?? false;
+
+        if (IsLoggedIn)
+        {
+            string? userId = user.FindFirst(c => c.Type == System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            IsOwner = userId == Link?.OwnerId;
+        }
+
+        IsLoading = false;
+    }
+}

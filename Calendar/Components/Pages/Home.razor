@@ -1,0 +1,136 @@
+﻿@page "/"
+@inject IJSRuntime JSRuntime
+@inject EventNotifierService NotifierService
+@inject IMeetingLinkService LinkService
+@inject NavigationManager NavigationManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+<div class="layout-wrapper">
+    <div class="login-container">
+        <div class="login-box">
+            <img src="images/calendar-logo.png" alt="Kalendář Logo" class="app-logo" />
+
+            <h1 class="app-title">Kalendář</h1>
+            <p class="app-subtitle">Jednoduchý přehledný kalendář s generováním odkazů</p>
+
+            @if (string.IsNullOrEmpty(UserName))
+            {
+                <button class="google-login-btn" @onclick="LoginWithGoogle">
+                    <img src="images/dark_rd_na.svg" alt="Google" />
+                    Přihlásit se pomocí Google
+                </button>
+            }
+            else
+            {
+                <div class="user-actions">
+                    <button class="action-btn" @onclick="GenerateLink">🔗 Vygenerovat odkaz</button>
+                    <button class="action-btn" @onclick="@(() => NavigationManager.NavigateTo($"/mycalendar"))">📅 Můj kalendář</button>
+                </div>
+
+                <div class="links-section">
+                    @if (UserLinks?.Any() ?? false)
+                    {
+                        <h2 class="links-title">Tvůj seznam odkazů</h2>
+
+                        <div class="links-list-container">
+                            <div class="links-grid">
+                                @foreach (var link in UserLinks)
+                                {
+                                    <div class="link-card @(link.IsUsed ? "used" : "active")">
+                                        <p class="link-url">
+                                            <a href="@($"{NavigationManager.BaseUri}meeting/{link.LinkId}")" target="_blank">
+                                                @($"{NavigationManager.BaseUri}meeting/{link.LinkId}")
+                                            </a>
+                                        </p>
+                                        <p class="link-status">Stav: @(link.IsUsed ? "Použito" : "Nepoužito")</p>
+                                        <button class="copy-btn" @onclick="() => CopyLink(link.LinkId)">
+                                            Kopírovat
+                                        </button>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="no-links">Zatím nemáš žádné odkazy.</p>
+                    }
+                </div>
+
+                <div class="top-row">
+                    <button class="logout-btn" @onclick="@(() => NavigationManager.NavigateTo("/logout", true))">Odhlásit se</button>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private string? UserId;
+    private string? UserName;
+    private string? EmailAddress;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        if (user.Identity?.IsAuthenticated ?? false)
+        {
+            UserId = user.FindFirst(c => c.Type == ClaimTypes.NameIdentifier)?.Value;
+            EmailAddress = user.FindFirst(c => c.Type == ClaimTypes.Email)?.Value;
+            UserName = user.Identity.Name;
+
+            if (UserId != null)
+            {
+                UserLinks = await LinkService.GetLinksForUserAsync(UserId);
+                NotifierService.LinkChanged += OnLinkChanged;
+            }
+        }
+    }
+
+    private List<MeetingLink>? UserLinks; private async Task CopyLink(Guid linkId)
+    {
+        var url = $"{NavigationManager.BaseUri}meeting/{linkId}";
+        await JSRuntime.InvokeVoidAsync("navigator.clipboard.writeText", url);
+    }
+
+    private async Task GenerateLink()
+    {
+        if (UserId == null || UserName == null || EmailAddress == null)
+            return;
+
+        var link = await LinkService.GenerateLinkAsync(UserId, UserName, EmailAddress);
+    }
+
+    private void OnLinkChanged(MeetingLink changedLink)
+    {
+        if (changedLink.OwnerId != UserId) return;
+
+        if (UserLinks == null) UserLinks = new List<MeetingLink>();
+
+        var index = UserLinks.FindIndex(l => l.LinkId == changedLink.LinkId);
+        if (index >= 0)
+        {
+            // aktualizuj existující odkaz
+            UserLinks[index] = changedLink;
+        }
+        else
+        {
+            // nový odkaz na začátek seznamu
+            UserLinks.Insert(0, changedLink);
+        }
+
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void LoginWithGoogle()
+    {
+        NavigationManager.NavigateTo("/login-google", true);
+    }
+
+    public void Dispose()
+    {
+        NotifierService.LinkChanged -= OnLinkChanged;
+    }
+}

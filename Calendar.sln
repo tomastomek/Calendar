@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.36518.9 d17.14
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Calendar", "Calendar\Calendar.csproj", "{22ED0F0D-29DA-4CBA-ABFC-28628510F404}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{22ED0F0D-29DA-4CBA-ABFC-28628510F404}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{22ED0F0D-29DA-4CBA-ABFC-28628510F404}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{22ED0F0D-29DA-4CBA-ABFC-28628510F404}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{22ED0F0D-29DA-4CBA-ABFC-28628510F404}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {1B4AED9E-8E95-4C57-9793-15D9511D3F79}
+	EndGlobalSection
+EndGlobal

@@ -1,0 +1,41 @@
+﻿@page "/mycalendar"
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager NavigationManager
+
+@if (isLoading)
+{
+    <p>Načítám...</p>
+}
+else if (!IsLoggedIn)
+{
+    NavigationManager.NavigateTo("/");
+}
+else
+{
+    <CalendarView OwnerId="@UserId"
+                  OwnerDisplayName="@UserName"
+                  IsOwner="true"
+                  IsLoggedin="@IsLoggedIn"/>
+}
+
+@code {
+    private string? UserId;
+    private string? UserName;
+    private bool isLoading = true;
+    private bool IsLoggedIn;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = auth.User;
+        IsLoggedIn = user.Identity?.IsAuthenticated ?? false;
+
+        if (IsLoggedIn)
+        {
+            UserId = user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            UserName = user.Identity?.Name;
+        }
+
+        isLoading = false;
+    }
+}

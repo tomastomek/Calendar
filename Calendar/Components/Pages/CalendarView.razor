@@ -1,0 +1,237 @@
+﻿@inject RulesService RulesService
+@inject IMeetingService MeetingService
+@inject EventNotifierService NotifierService
+@inject NavigationManager NavigationManager
+
+<div class="calendar-wrapper relative">
+    @if (IsLoggedIn)
+    {
+        <button @onclick="@(() => NavigationManager.NavigateTo("/logout", true))"
+                class="absolute top-4 right-4 bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded-lg shadow-lg flex items-center gap-2 transition-opacity opacity-90 hover:opacity-100 z-50">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                 stroke-width="2" stroke="currentColor" class="w-5 h-5">
+                <path stroke-linecap="round" stroke-linejoin="round"
+                      d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6A2.25 2.25 0 005.25 5.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3-3l3-3m0 0l-3-3m3 3H9" />
+            </svg>
+            Odhlásit
+        </button>
+    }
+
+    <div class="calendar-page">
+        <header class="calendar-header">
+            <div class="header-text">
+                <h1 class="text-2xl font-semibold text-white">
+                    @(IsOwner ? "Tvůj kalendář" : $"Schůzky s {CzechNames.Sklonuj(OwnerDisplayName)}")
+                </h1>
+                <p class="text-gray-300">
+                    Počet schůzek tento měsíc: <b>@NumberOfMeetingsThisMonth</b>
+                </p>
+            </div>
+
+            <div class="month-controls flex items-center gap-2">
+                <button @onclick="() => ChangeMonth(-1)"
+                        class="bg-gray-700 hover:bg-gray-600 text-white px-3 py-1 rounded-lg transition">
+                    ← Předchozí
+                </button>
+                <div class="current-month font-medium text-white">@($"{currentMonth:MMMM yyyy}")</div>
+                <button @onclick="() => ChangeMonth(1)"
+                        class="bg-gray-700 hover:bg-gray-600 text-white px-3 py-1 rounded-lg transition">
+                    Další →
+                </button>
+            </div>
+        </header>
+
+        <div class="weekdays">
+            <span>Po</span>
+            <span>Út</span>
+            <span>St</span>
+            <span>Čt</span>
+            <span>Pá</span>
+            <span>So</span>
+            <span>Ne</span>
+        </div>
+
+        <section class="calendar-grid">
+            @foreach (var day in calendarDays)
+            {
+                <div class="calendar-day @GetDayClasses(day)" @onclick="() => OnDayClicked(day)">
+                    <div class="day-header">
+                        <span class="day-number">@day.Date.Day</span>
+                    </div>
+
+                    <div class="day-events">
+                        @foreach (var ev in day.Meetings)
+                        {
+                            <div class="event-item @(IsOwner ? "event-owner" : "event-guest")"
+                                 @onclick:stopPropagation
+                                 @onclick="() => OnEventClicked(ev)">
+                                @if (IsOwner)
+                                {
+                                    @($"{ev.StartTime:HH:mm}-{ev.EndTime:HH:mm}, {ev.GuestName}")
+                                }
+                                else if (ev.LinkId == LinkId)
+                                {
+                                    @($"{ev.StartTime:HH:mm}-{ev.EndTime:HH:mm}, Vaše schůzka s {CzechNames.Sklonuj(OwnerDisplayName)}")
+                                }
+                                else
+                                {
+                                    @($"{ev.StartTime:HH:mm}-{ev.EndTime:HH:mm} (obsazeno)")
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+        </section>
+
+        @if (showNewModal)
+        {
+            <MeetingModal ShowModal="@showNewModal"
+                          ShowModalChanged="@(val => showNewModal = val)"
+                          Link="@Link"
+                          SelectedDay="@selectedDay" />
+        }
+
+        @if (showEditModal)
+        {
+            <MeetingModal ShowModal="@showEditModal"
+                          ShowModalChanged="@(val => showEditModal = val)"
+                          Link="@Link"
+                          EditingMeeting="@selectedMeeting" />
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public bool IsOwner { get; set; }
+    [Parameter] public MeetingLink? Link { get; set; }
+    [Parameter] public string OwnerDisplayName { get; set; } = "";
+    [Parameter] public string OwnerId { get; set; } = "";
+    [Parameter] public Guid? LinkId { get; set; }
+    [Parameter] public bool IsLoggedIn { get; set; }
+
+    private bool showNewModal, showEditModal;
+    private int NumberOfMeetingsThisMonth;
+    private MeetingModel? selectedMeeting;
+    private DateTime selectedDay;
+    private DateTime currentMonth = DateTime.Today;
+    private List<CalendarDay> calendarDays = new();
+
+    private class CalendarDay
+    {
+        public DateTime Date { get; set; }
+        public bool IsCurrentMonth { get; set; }
+        public bool IsBookable { get; set; }
+        public int MeetingCount { get; set; }
+        public List<MeetingModel> Meetings { get; set; } = new();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        NotifierService.MeetingChanged += OnMeetingChanged;
+        await LoadCalendarAsync();
+    }
+
+    private async void OnMeetingChanged(MeetingModel changedMeeting)
+    {
+        if (changedMeeting.OwnerId != OwnerId) return;
+
+        await InvokeAsync(async () =>
+        {
+            var day = calendarDays.FirstOrDefault(d => d.Date.Date == changedMeeting.StartTime.Date);
+            if (day != null)
+            {
+                // aktualizuj jen ten den
+                day.Meetings = (await MeetingService.GetMeetingsForDayAsync(OwnerId, day.Date))
+                                   .OrderBy(m => m.StartTime)
+                                   .ToList();
+                day.MeetingCount = day.Meetings.Count;
+                day.IsBookable = RulesService.CanSchedule(day.Date, day.MeetingCount);
+            }
+
+            // bez pristupu do db - efektivnejsi
+            NumberOfMeetingsThisMonth = calendarDays
+                .Where(d => d.IsCurrentMonth)
+                .Sum(d => d.MeetingCount);
+
+            StateHasChanged();
+        });
+    }
+
+    private void OnDayClicked(CalendarDay day)
+    {
+        if (!IsOwner && day.IsBookable && day.MeetingCount < RulesService.MaxMeetingsPerDay)
+        {
+            selectedDay = day.Date;
+            showNewModal = true;
+        }
+    }
+
+    private void OnEventClicked(MeetingModel ev)
+    {
+        if (IsOwner || ev.LinkId == Link?.LinkId)
+        {
+            selectedMeeting = ev;
+            showEditModal = true;
+        }
+    }
+
+    private async Task LoadCalendarAsync()
+    {
+        if (MeetingService == null || string.IsNullOrEmpty(OwnerId)) return;
+
+        calendarDays.Clear();
+
+        var meetings = await MeetingService.GetMeetingsForMonthAsync(OwnerId, currentMonth.Year, currentMonth.Month);
+        NumberOfMeetingsThisMonth = meetings.Count;
+
+        var firstDay = new DateTime(currentMonth.Year, currentMonth.Month, 1);
+        var lastDay = firstDay.AddMonths(1).AddDays(-1);
+
+        int dayOffset = ((int)firstDay.DayOfWeek + 6) % 7;
+        for (int i = 0; i < dayOffset; i++)
+            calendarDays.Add(new CalendarDay { Date = firstDay.AddDays(i - dayOffset), IsCurrentMonth = false });
+
+        for (var day = firstDay; day <= lastDay; day = day.AddDays(1))
+        {
+            var dayMeetings = meetings.Where(m => m.StartTime.Date == day.Date).OrderBy(m => m.StartTime).ToList();
+
+            calendarDays.Add(new CalendarDay
+            {
+                Date = day,
+                IsCurrentMonth = true,
+                IsBookable = RulesService.CanSchedule(day, dayMeetings.Count),
+                MeetingCount = dayMeetings.Count,
+                Meetings = dayMeetings
+            });
+        }
+
+        int remainingDays = 7 - (calendarDays.Count % 7);
+        if (remainingDays < 7)
+        {
+            for (int i = 1; i <= remainingDays; i++)
+                calendarDays.Add(new CalendarDay { Date = lastDay.AddDays(i), IsCurrentMonth = false });
+        }
+    }
+
+    private async Task ChangeMonth(int offset)
+    {
+        currentMonth = currentMonth.AddMonths(offset);
+        await LoadCalendarAsync();
+    }
+
+    private string GetDayClasses(CalendarDay day)
+    {
+        var baseCls = "border rounded-lg p-2 h-28 flex flex-col transition text-sm";
+        if (!day.IsCurrentMonth) return $"{baseCls} cursor-not-allowed different-month";
+        if (day.MeetingCount >= RulesService.MaxMeetingsPerDay)
+            return $"{baseCls} bg-stripes text-gray-600";
+        if (!day.IsBookable) return $"{baseCls} bg-gray-100 text-gray-400 cursor-not-allowed";
+        return $"{baseCls} hover:bg-blue-50 cursor-pointer";
+    }
+
+    public void Dispose()
+    {
+        NotifierService.MeetingChanged -= OnMeetingChanged;
+    }
+}

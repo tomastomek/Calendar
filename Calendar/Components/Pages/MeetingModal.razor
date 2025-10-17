@@ -1,0 +1,192 @@
+﻿@inject IJSRuntime JSRuntime
+@inject EventNotifierService NotifierService
+@inject IMeetingService MeetingService
+
+@if (ShowModal)
+{
+    <div class="modal-overlay" @onclick="CloseModal">
+        <div class="modal-content" @onclick:stopPropagation="true">
+            <h3 class="modal-title">
+                @(IsEditMode
+                            ? $"Detail schůzky – {EditingMeeting?.StartTime:dd.MM.yyyy}"
+                            : $"Sjednat schůzku – {SelectedDay:dd.MM.yyyy}")
+        </h3>
+
+        @if (!string.IsNullOrEmpty(ErrorMessage))
+            {
+                <div class="alert-error">@ErrorMessage</div>
+            }
+
+            @if (IsEditMode)
+            {
+                <div class="modal-section">
+                    <p><b>Host:</b> @EditingMeeting!.GuestName</p>
+                    <p><b>Čas:</b> @EditingMeeting!.StartTime.ToShortTimeString() – @EditingMeeting!.EndTime.ToShortTimeString()</p>
+                    <p class="text-sm text-gray-400">Pro změnu termínu schůzku zrušte a vyberte nový termín.</p>
+                </div>
+
+                <div class="modal-actions">
+                    <button class="btn-secondary" @onclick="CloseModal">Zavřít</button>
+                    <button class="btn-danger" @onclick="DeleteMeeting">Zrušit schůzku</button>
+                </div>
+            }
+            else
+            {
+                @if (Link?.IsUsed == true)
+                {
+                    <div class="alert-error">
+                        Tento odkaz byl již použit. Nelze rezervovat další schůzku.
+                    </div>
+                }
+                else
+                {
+                    <div class="modal-section">
+                        <label class="block mb-2 font-semibold">Délka schůzky:</label>
+                        <div class="duration-options">
+                            @foreach (var dur in new int[] { 30, 45, 60 })
+                            {
+                                <label class="duration-option">
+                                    <input type="radio" name="duration" value="@dur" checked="@(SelectedDuration == dur)" @onchange="OnDurationChanged" />
+                                    <span>@dur minut</span>
+                                </label>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="slot-list">
+                        @if (AvailableSlots.Any(s => s.IsAvailable))
+                        {
+                            @foreach (var slot in AvailableSlots)
+                            {
+                                <label class="slot-item @(slot.IsAvailable ? "" : "disabled")" @key="slot.Key">
+                                    <input type="radio" name="slot" disabled="@(!slot.IsAvailable)" value="@slot.StartTime" @onchange="() => SelectedSlot = slot" />
+                                    <span>@slot.Label</span>
+                                </label>
+                            }
+                        }
+                        else
+                        {
+                            <p class="text-muted">Pro tento den nejsou k dispozici žádné termíny.</p>
+                        }
+                    </div>
+
+                    <input class="input-field" placeholder="Vaše jméno a příjmení" @bind-value="GuestName" @bind-value:event="oninput" />
+
+                    @if (string.IsNullOrWhiteSpace(GuestName))
+                    {
+                        <p class="validation-error">❗ Zadejte prosím své jméno a příjmení.</p>
+                    }
+
+                    @if (SelectedSlot == null)
+                    {
+                        <p class="validation-error">❗ Vyberte prosím termín schůzky.</p>
+                    }
+
+                    <div class="modal-actions">
+                        <button class="btn-secondary" @onclick="CloseModal">Zrušit</button>
+                        <button class="btn-primary"
+                                disabled="@(string.IsNullOrWhiteSpace(GuestName) || SelectedSlot == null)"
+                                @onclick="AddMeeting">
+                            Potvrdit
+                        </button>
+                    </div>
+                }
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool ShowModal { get; set; }
+    [Parameter] public EventCallback<bool> ShowModalChanged { get; set; }
+    [Parameter] public MeetingLink? Link { get; set; }
+    [Parameter] public DateTime SelectedDay { get; set; }
+    [Parameter] public MeetingModel? EditingMeeting { get; set; }
+
+    private bool IsEditMode => EditingMeeting != null;
+    private int SelectedDuration = 30;
+    private string GuestName = "";
+    private string? ErrorMessage;
+    private TimeSlot? SelectedSlot;
+    private List<TimeSlot> AvailableSlots = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        NotifierService.LinkChanged += OnMeetingLinkChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!IsEditMode && Link != null)
+        {
+            await RefreshAvailableSlotsAsync();
+        }
+    }
+
+    private async void OnMeetingLinkChanged(MeetingLink changedLink)
+    {
+        if (Link != null && changedLink.LinkId == Link.LinkId)
+        {
+            Link.IsUsed = changedLink.IsUsed;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task OnDurationChanged(ChangeEventArgs e)
+    {
+        SelectedDuration = int.Parse(e.Value?.ToString() ?? "30");
+        await RefreshAvailableSlotsAsync();
+    }
+
+    private async Task AddMeeting()
+    {
+        if (Link == null || SelectedSlot == null || string.IsNullOrWhiteSpace(GuestName)) return;
+
+        var meeting = new MeetingModel
+        {
+            OwnerId = Link.OwnerId,
+            OwnerName = Link.OwnerName,
+            GuestName = GuestName,
+            StartTime = SelectedSlot.StartTime,
+            EndTime = SelectedSlot.EndTime,
+            LinkId = Link.LinkId
+        };
+
+        try
+        {
+            await CloseModal();
+            await MeetingService.AddMeetingAsync(meeting, Link.LinkId);
+            Link.IsUsed = true;
+            await JSRuntime.ToastrSuccess("Schůzka byla úspěšně vytvořena.", "Úspěch");
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Slot byl mezitím obsazen
+            ErrorMessage = ex.Message;
+            AvailableSlots = await MeetingService.GetAvailableTimeSlots(Link.OwnerId, SelectedDay, SelectedDuration);
+        }
+    }
+
+    private async Task DeleteMeeting()
+    {
+        if (EditingMeeting == null) return;
+        await MeetingService.DeleteMeetingAsync(EditingMeeting.Id);
+        await CloseModal();
+        await JSRuntime.ToastrInfo("Nyní si můžete zarezervovat schůzku novou.", "Info");
+        await JSRuntime.ToastrSuccess("Schůzka byla úspěšně smazána!", "Úspěch");
+    }
+
+    private async Task RefreshAvailableSlotsAsync()
+    {
+        if (Link == null) return;
+        AvailableSlots = await MeetingService.GetAvailableTimeSlots(Link.OwnerId, SelectedDay, SelectedDuration);
+        SelectedSlot = null;
+        ErrorMessage = null;
+    }
+
+    private async Task CloseModal()
+    {
+        ShowModal = false;
+        await ShowModalChanged.InvokeAsync(false);
+    }
+}
